@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
@@ -56,6 +57,7 @@ class MainActivity : FlutterActivity() {
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
     private var mainService: MainService? = null
+    private var androidWheelChannel: MethodChannel? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
         data class ExportFile(val source: File, val result: MethodChannel.Result) : PendingPicker()
@@ -91,6 +93,10 @@ class MainActivity : FlutterActivity() {
             channelTag
         )
         initFlutterChannel(flutterMethodChannel!!)
+        androidWheelChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "org.rustdesk.rustdesk/android_wheel"
+        )
         thread {
             try {
                 setCodecInfo()
@@ -118,6 +124,20 @@ class MainActivity : FlutterActivity() {
             findViewById<FlutterView>(FlutterActivity.FLUTTER_VIEW_ID)?.requestFocus()
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            if (vScroll != 0f || hScroll != 0f) {
+                androidWheelChannel?.invokeMethod(
+                    "onAndroidWheel",
+                    mapOf("dx" to hScroll.toDouble(), "dy" to vScroll.toDouble())
+                )
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun requestMediaProjection() {

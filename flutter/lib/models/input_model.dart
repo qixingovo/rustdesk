@@ -394,6 +394,7 @@ class InputModel {
   /// Releases any held side buttons on the peer so closing a session
   /// mid-press does not leave a stuck button.
   void disposeSideButtonTracking() {
+    clearActiveAndroidWheel();
     if (_activeSideButtonModel == this) _activeSideButtonModel = null;
     final held = _sideButtonDownModels.entries
         .where((e) => e.value == this)
@@ -405,6 +406,65 @@ class InputModel {
       unawaited(_sendMouseUnchecked('up', mb).catchError((Object e) {
         debugPrint('[InputModel] failed to release side button $mb: $e');
       }));
+    }
+  }
+
+  static InputModel? _activeAndroidWheelModel;
+  static bool _androidWheelChannelInitialized = false;
+  static int _lastFlutterWheelMs = 0;
+  static int _lastNativeWheelMs = 0;
+
+  static void initAndroidWheelChannel() {
+    if (!isAndroid || _androidWheelChannelInitialized) return;
+    _androidWheelChannelInitialized = true;
+
+    const channel = MethodChannel('org.rustdesk.rustdesk/android_wheel');
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'onAndroidWheel') {
+        final args = call.arguments as Map<dynamic, dynamic>;
+        final rawDx = (args['dx'] as num?)?.toDouble() ?? 0.0;
+        final rawDy = (args['dy'] as num?)?.toDouble() ?? 0.0;
+
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - _lastFlutterWheelMs < 80) return null;
+        _lastNativeWheelMs = nowMs;
+
+        final model = _activeAndroidWheelModel;
+        if (model == null ||
+            model.isViewOnly ||
+            model.isViewCamera ||
+            !model.keyboardPerm) {
+          return null;
+        }
+
+        int wx = 0;
+        int wy = 0;
+        if (rawDx.abs() > rawDy.abs()) {
+          final steps = rawDx.abs().round().clamp(1, 5);
+          wx = rawDx > 0 ? -steps : steps;
+        } else if (rawDy.abs() > 1e-6) {
+          final steps = rawDy.abs().round().clamp(1, 5);
+          wy = rawDy > 0 ? steps : -steps;
+        }
+        if (wx != 0 || wy != 0) {
+          bind.sessionSendMouse(
+              sessionId: model.sessionId,
+              msg: '{"type": "wheel", "x": "$wx", "y": "$wy"}');
+        }
+      }
+      return null;
+    });
+  }
+
+  void setActiveAndroidWheel() {
+    if (!isAndroid) return;
+    initAndroidWheelChannel();
+    _activeAndroidWheelModel = this;
+  }
+
+  void clearActiveAndroidWheel() {
+    if (_activeAndroidWheelModel == this) {
+      _activeAndroidWheelModel = null;
     }
   }
 
@@ -507,6 +567,9 @@ class InputModel {
 
   InputModel(this.parent) {
     initSideButtonChannel();
+    if (isAndroid) {
+      initAndroidWheelChannel();
+    }
     sessionId = parent.target!.sessionId;
     _relativeMouse = RelativeMouseModel(
       sessionId: sessionId,
@@ -1976,6 +2039,10 @@ class InputModel {
     if (isViewOnly) return;
     if (isViewCamera) return;
     if (e is PointerScrollEvent) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (isAndroid && nowMs - _lastNativeWheelMs < 80) return;
+      _lastFlutterWheelMs = nowMs;
+
       final rawDx = e.scrollDelta.dx;
       final rawDy = e.scrollDelta.dy;
       final dominantDelta = rawDx.abs() > rawDy.abs() ? rawDx.abs() : rawDy.abs();
@@ -1998,23 +2065,22 @@ class InputModel {
           }
         }
       }
-      var dx = rawDx.toInt();
-      var dy = rawDy.toInt();
+      int dx = 0;
+      int dy = 0;
       if (rawDx.abs() > rawDy.abs()) {
-        dy = 0;
+        if (rawDx > 1e-6) {
+          dx = -accel;
+        } else if (rawDx < -1e-6) {
+          dx = accel;
+        }
       } else {
-        dx = 0;
+        if (rawDy > 1e-6) {
+          dy = -accel;
+        } else if (rawDy < -1e-6) {
+          dy = accel;
+        }
       }
-      if (dx > 0) {
-        dx = -accel;
-      } else if (dx < 0) {
-        dx = accel;
-      }
-      if (dy > 0) {
-        dy = -accel;
-      } else if (dy < 0) {
-        dy = accel;
-      }
+      if (dx == 0 && dy == 0) return;
       bind.sessionSendMouse(
           sessionId: sessionId,
           msg: '{"type": "wheel", "x": "$dx", "y": "$dy"}');
