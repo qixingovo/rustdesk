@@ -1,0 +1,68 @@
+name: Resign Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - android-wheel-fix
+    paths:
+      - '.github/workflows/resign-android-apk.yml'
+
+jobs:
+  resign:
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Ensure tools (zip, keytool, apksigner, zipalign)
+        run: |
+          if ! command -v zip >/dev/null 2>&1 || ! command -v keytool >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y zip openjdk-17-jdk-headless
+          fi
+          BUILD_TOOLS_DIR=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -n 1)
+          echo "BUILD_TOOLS_DIR=$BUILD_TOOLS_DIR"
+          test -x "$BUILD_TOOLS_DIR/zipalign"
+          test -x "$BUILD_TOOLS_DIR/apksigner"
+          echo "BUILD_TOOLS_DIR=$BUILD_TOOLS_DIR" >> "$GITHUB_ENV"
+
+      - name: Download built APK from Run 48813463207
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/in
+          gh run download 48813463207 -R ${{ github.repository }} -n rustdesk-1.5.5-aarch64-wheel-fix -D /tmp/in
+          ls -lh /tmp/in/rustdesk-1.5.5-aarch64-wheel-fix.apk
+
+      - name: Strip debug signature, zipalign, and sign with Release key
+        run: |
+          cp /tmp/in/rustdesk-1.5.5-aarch64-wheel-fix.apk /tmp/unsigned.apk
+          zip -d /tmp/unsigned.apk "META-INF/CERT.*" "META-INF/MANIFEST.MF" || true
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 /tmp/unsigned.apk /tmp/aligned.apk
+          keytool -genkeypair -v \
+            -keystore /tmp/release.jks \
+            -storepass "RustDeskRel2026!" \
+            -keypass "RustDeskRel2026!" \
+            -alias rustdesk-release \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=RustDesk Custom Release, OU=Mobile, O=Personal, L=Hangzhou, ST=ZJ, C=CN"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks /tmp/release.jks \
+            --ks-key-alias rustdesk-release \
+            --ks-pass "pass:RustDeskRel2026!" \
+            --key-pass "pass:RustDeskRel2026!" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out ./rustdesk-1.5.5-aarch64-wheel-fix-release.apk \
+            /tmp/aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs ./rustdesk-1.5.5-aarch64-wheel-fix-release.apk
+          ls -lh ./rustdesk-1.5.5-aarch64-wheel-fix-release.apk
+
+      - name: Upload release-signed APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rustdesk-1.5.5-aarch64-wheel-fix-release
+          path: ./rustdesk-1.5.5-aarch64-wheel-fix-release.apk
+          retention-days: 14
