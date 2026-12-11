@@ -1,5 +1,6 @@
-# Throwaway: builds the PR #17558 fix with the primary display reported as 2560x1440 at 100%,
-# since the runner's Hyper-V display stops at 1920x1080. Nothing is signed or published.
+# Throwaway: builds the PR #17558 fix (pr), and the fix with the primary display reported as
+# 2560x1440 at 100% (pr2k), since the runner's Hyper-V display stops at 1920x1080.
+# Nothing is signed or published.
 name: PR 17558 privacy resolution builds
 
 on:
@@ -25,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [pr2k]
+        variant: [pr, pr2k]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

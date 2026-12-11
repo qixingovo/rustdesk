@@ -156,33 +156,63 @@ pub fn record_native_resolution() {
 // so only a primary display at 100% is matched.
 fn native_resolution() -> Option<(usize, usize)> {
     use winapi::{
-        shared::{windef::POINT, winerror::S_OK},
-        um::{
-            shellscalingapi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            winuser::{
-                GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-                USER_DEFAULT_SCREEN_DPI,
-            },
+        shared::windef::POINT,
+        um::winuser::{
+            GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+            USER_DEFAULT_SCREEN_DPI,
         },
     };
 
-    let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<MONITORINFO>() as _;
-    unsafe {
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        if GetMonitorInfoW(monitor, &mut info) == FALSE
-            || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) != S_OK
-        {
+    let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == FALSE {
+        log::warn!(
+            "Failed to get the primary display: {}",
+            Error::last_os_error()
+        );
+        return None;
+    }
+    let dpi = match monitor_dpi(monitor) {
+        Ok(dpi) => dpi,
+        Err(e) => {
+            log::warn!("Failed to get the primary display's DPI: {}", e);
             return None;
         }
-    }
+    };
     let (w, h) = (
         info.rcMonitor.right - info.rcMonitor.left,
         info.rcMonitor.bottom - info.rcMonitor.top,
     );
-    log::info!("Primary display: {}x{}, dpi {}", w, h, dpi_x);
-    (dpi_x == USER_DEFAULT_SCREEN_DPI as u32 && w > 0 && h > 0).then_some((w as _, h as _))
+    log::info!("Primary display: {}x{}, dpi {}", w, h, dpi);
+    (dpi == USER_DEFAULT_SCREEN_DPI as u32 && w > 0 && h > 0).then_some((w as _, h as _))
+}
+
+// Looked up at run time: Windows 7 has no shcore.dll, and a static import would stop RustDesk
+// from starting there.
+fn monitor_dpi(monitor: winapi::shared::windef::HMONITOR) -> ResultType<u32> {
+    use hbb_common::libloading::os::windows::{Library, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    use winapi::{
+        shared::{
+            minwindef::UINT,
+            windef::HMONITOR,
+            winerror::{HRESULT, S_OK},
+        },
+        um::shellscalingapi::{MDT_EFFECTIVE_DPI, MONITOR_DPI_TYPE},
+    };
+    type GetDpiForMonitor =
+        unsafe extern "system" fn(HMONITOR, MONITOR_DPI_TYPE, *mut UINT, *mut UINT) -> HRESULT;
+
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    let hr = unsafe {
+        let shcore = Library::load_with_flags("shcore.dll", LOAD_LIBRARY_SEARCH_SYSTEM32)?;
+        let get_dpi_for_monitor = shcore.get::<GetDpiForMonitor>(b"GetDpiForMonitor\0")?;
+        get_dpi_for_monitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
+    };
+    if hr != S_OK {
+        bail!("GetDpiForMonitor failed: {:#x}", hr);
+    }
+    Ok(dpi_x)
 }
 
 pub struct PrivacyModeImpl {

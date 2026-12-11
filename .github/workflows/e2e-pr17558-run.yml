@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [pr2k]
+        variant: [base, pr, pr2k]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -28,7 +28,7 @@ jobs:
             e2e/pr17558
             libs/base/protos
 
-      # RUN: line 1 is the build run for pr, line 2 the one for base.
+      # RUN2K: line 1 is the build run for pr and pr2k, line 2 the one for base.
       - id: build
         shell: bash
         run: |

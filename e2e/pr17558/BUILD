@@ -1,1 +1,1 @@
-build 4: pr2k, primary reported as 2560x1440
+build 5: shcore looked up at run time; pr and pr2k
